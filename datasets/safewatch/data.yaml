@@ -1,0 +1,14 @@
+names:
+- fire
+- smoke
+- zone_intrusion
+- person_fall
+- no_helmet
+- no_vest
+- no_gloves
+- no_goggles
+nc: 8
+path: C:\Users\hp\OneDrive\Desktop\safewatch\datasets\safewatch
+test: images/test
+train: images/train
+val: images/val
