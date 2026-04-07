@@ -1,0 +1,6 @@
+{"timestamp": "2026-03-22T22:32:48.896622", "uhps": 6.18, "tier": "HIGH", "hazards": ["no_helmet", "no_vest"]}
+{"timestamp": "2026-03-22T22:32:48.896622", "uhps": 8.45, "tier": "CRITICAL", "hazards": ["fire", "no_helmet"]}
+{"timestamp": "2026-03-22T22:32:48.896622", "uhps": 5.3, "tier": "HIGH", "hazards": ["no_vest", "no_helmet"]}
+{"timestamp": "2026-03-22T22:32:48.896622", "uhps": 9.2, "tier": "CRITICAL", "hazards": ["fire", "smoke"]}
+{"timestamp": "2026-03-22T22:32:48.896622", "uhps": 3.1, "tier": "MEDIUM", "hazards": ["no_gloves"]}
+{"timestamp": "2026-03-22T22:34:51.614124", "uhps": 5.15, "tier": "HIGH", "hazards": ["fire", "no_helmet", "no_helmet"]}

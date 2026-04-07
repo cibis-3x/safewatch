@@ -1,478 +1,370 @@
-// SafeWatch — React Live Dashboard
-// File: src/App.jsx
-// Run: npm create vite@latest safewatch-dashboard -- --template react
-//      cd safewatch-dashboard && npm install && npm run dev
+import { useState, useEffect, useRef } from "react";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+const API = "http://localhost:8000";
+const WS  = "ws://localhost:8000/ws";
 
-const API  = "http://localhost:8000";
-const WS_STREAM = "ws://localhost:8000/ws/stream";
-const WS_ALERTS = "ws://localhost:8000/ws/alerts";
-
-// ─── TIER CONFIG ──────────────────────────────────────────────────────────────
-
-const TIER_STYLES = {
-  CRITICAL: { bg: "#fef2f2", border: "#dc2626", text: "#dc2626", badge: "#dc2626" },
-  HIGH:     { bg: "#fff7ed", border: "#ea580c", text: "#ea580c", badge: "#ea580c" },
-  MEDIUM:   { bg: "#fefce8", border: "#ca8a04", text: "#ca8a04", badge: "#ca8a04" },
-  LOW:      { bg: "#f8fafc", border: "#94a3b8", text: "#64748b", badge: "#94a3b8" },
-  SAFE:     { bg: "#f0fdf4", border: "#16a34a", text: "#16a34a", badge: "#16a34a" },
+const TIER_COLOR = {
+  CRITICAL: "#ef4444",
+  HIGH:     "#f97316",
+  MEDIUM:   "#eab308",
+  LOW:      "#22c55e",
+  SAFE:     "#22c55e",
 };
-
-const CLASS_LABELS = {
-  fire:           "Fire",
-  smoke:          "Smoke",
-  zone_intrusion: "Zone breach",
-  person_fall:    "Person fall",
-  no_helmet:      "No helmet",
-  no_vest:        "No vest",
-  no_gloves:      "No gloves",
-  no_goggles:     "No goggles",
-};
-
-// ─── HOOKS ────────────────────────────────────────────────────────────────────
-
-function useWebSocket(url, onMessage) {
-  const wsRef = useRef(null);
-  useEffect(() => {
-    const connect = () => {
-      wsRef.current = new WebSocket(url);
-      wsRef.current.onmessage = (e) => onMessage(JSON.parse(e.data));
-      wsRef.current.onclose = () => setTimeout(connect, 2000);
-    };
-    connect();
-    return () => wsRef.current?.close();
-  }, [url]);
-}
-
-function useAPI(endpoint, interval = 3000) {
-  const [data, setData] = useState(null);
-  useEffect(() => {
-    const fetch_ = () =>
-      fetch(API + endpoint)
-        .then((r) => r.json())
-        .then(setData)
-        .catch(() => {});
-    fetch_();
-    const id = setInterval(fetch_, interval);
-    return () => clearInterval(id);
-  }, [endpoint, interval]);
-  return data;
-}
-
-// ─── COMPONENTS ───────────────────────────────────────────────────────────────
-
-function UHPSGauge({ score, tier }) {
-  const pct   = Math.min(100, (score / 10) * 100);
-  const style = TIER_STYLES[tier] || TIER_STYLES.SAFE;
-  return (
-    <div style={{ padding: "16px 20px", background: style.bg,
-      border: `1.5px solid ${style.border}`, borderRadius: 12 }}>
-      <div style={{ display: "flex", justifyContent: "space-between",
-        alignItems: "center", marginBottom: 8 }}>
-        <span style={{ fontSize: 13, fontWeight: 500,
-          color: "#374151" }}>Unified Hazard Priority Score</span>
-        <span style={{ fontSize: 11, fontWeight: 500, padding: "2px 10px",
-          borderRadius: 20, background: style.badge,
-          color: "#fff" }}>{tier}</span>
-      </div>
-      <div style={{ background: "#e5e7eb", borderRadius: 6, height: 10,
-        overflow: "hidden", marginBottom: 8 }}>
-        <div style={{ width: `${pct}%`, height: "100%",
-          background: style.border,
-          transition: "width 0.3s ease", borderRadius: 6 }} />
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between" }}>
-        <span style={{ fontSize: 28, fontWeight: 500,
-          color: style.text }}>{score.toFixed(1)}</span>
-        <span style={{ fontSize: 13, color: "#9ca3af",
-          alignSelf: "flex-end", paddingBottom: 4 }}>/ 10</span>
-      </div>
-    </div>
-  );
-}
-
-function MetricCard({ label, value, unit = "", color = "#374151" }) {
-  return (
-    <div style={{ background: "#f9fafb", borderRadius: 10,
-      border: "0.5px solid #e5e7eb", padding: "12px 16px" }}>
-      <div style={{ fontSize: 11, color: "#9ca3af",
-        textTransform: "uppercase", letterSpacing: "0.06em",
-        marginBottom: 4 }}>{label}</div>
-      <div style={{ fontSize: 22, fontWeight: 500, color }}>
-        {value}<span style={{ fontSize: 13, color: "#9ca3af" }}> {unit}</span>
-      </div>
-    </div>
-  );
-}
-
-function HazardBadge({ name, contribution }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 6,
-      background: "#fef2f2", border: "0.5px solid #fca5a5",
-      borderRadius: 6, padding: "4px 10px", fontSize: 12 }}>
-      <span style={{ color: "#dc2626", fontWeight: 500 }}>
-        {CLASS_LABELS[name] || name}
-      </span>
-      <span style={{ color: "#9ca3af" }}>{contribution.toFixed(1)}</span>
-    </div>
-  );
-}
-
-function IncidentRow({ incident }) {
-  const style = TIER_STYLES[incident.tier] || TIER_STYLES.LOW;
-  const time  = new Date(incident.timestamp).toLocaleTimeString();
-  return (
-    <tr style={{ borderBottom: "0.5px solid #f3f4f6" }}>
-      <td style={{ padding: "8px 12px", fontSize: 12,
-        color: "#6b7280" }}>{time}</td>
-      <td style={{ padding: "8px 12px" }}>
-        <span style={{ fontSize: 11, fontWeight: 500, padding: "2px 8px",
-          borderRadius: 20, background: style.badge,
-          color: "#fff" }}>{incident.tier}</span>
-      </td>
-      <td style={{ padding: "8px 12px", fontSize: 13,
-        fontWeight: 500 }}>{incident.uhps_score.toFixed(1)}</td>
-      <td style={{ padding: "8px 12px", fontSize: 12, color: "#374151" }}>
-        {incident.hazards.map((h) => CLASS_LABELS[h.class] || h.class).join(", ")}
-      </td>
-    </tr>
-  );
-}
-
-function SeverityConfig({ weights, onUpdate }) {
-  const [local, setLocal] = useState(weights || {});
-  useEffect(() => { if (weights) setLocal(weights); }, [weights]);
-
-  const save = () =>
-    fetch(`${API}/config/severity`, {
-      method:  "POST",
-      headers: { "Content-Type": "application/json" },
-      body:    JSON.stringify(local),
-    }).then(() => onUpdate(local));
-
-  return (
-    <div style={{ background: "#fff", border: "0.5px solid #e5e7eb",
-      borderRadius: 12, padding: 16 }}>
-      <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 12,
-        color: "#374151" }}>Severity weight configuration</div>
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr",
-        gap: 8 }}>
-        {Object.entries(local).map(([key, val]) => (
-          <div key={key} style={{ display: "flex", alignItems: "center",
-            gap: 8 }}>
-            <label style={{ fontSize: 12, color: "#6b7280",
-              width: 100 }}>{CLASS_LABELS[key] || key}</label>
-            <input
-              type="range" min="1" max="10" step="1"
-              value={val}
-              onChange={(e) =>
-                setLocal((p) => ({ ...p, [key]: Number(e.target.value) }))
-              }
-              style={{ flex: 1 }}
-            />
-            <span style={{ fontSize: 12, fontWeight: 500,
-              minWidth: 16, color: "#374151" }}>{val}</span>
-          </div>
-        ))}
-      </div>
-      <button onClick={save}
-        style={{ marginTop: 12, padding: "6px 16px", fontSize: 12,
-          fontWeight: 500, borderRadius: 6, background: "#2563eb",
-          color: "#fff", border: "none", cursor: "pointer" }}>
-        Save weights
-      </button>
-    </div>
-  );
-}
-
-// ─── MAIN APP ─────────────────────────────────────────────────────────────────
 
 export default function App() {
-  const [frameSrc,    setFrameSrc]    = useState(null);
-  const [uhps,        setUhps]        = useState(0);
-  const [tier,        setTier]        = useState("SAFE");
-  const [fps,         setFps]         = useState(0);
-  const [hazards,     setHazards]     = useState([]);
-  const [incidents,   setIncidents]   = useState([]);
-  const [analytics,   setAnalytics]   = useState(null);
-  const [weights,     setWeights]     = useState(null);
-  const [isRunning,   setIsRunning]   = useState(false);
-  const [source,      setSource]      = useState("0");
-  const [modelPath,   setModelPath]   = useState(
-    "runs/safewatch/train/weights/best.pt"
-  );
-  const [activeTab,   setActiveTab]   = useState("live");
+  const [tab, setTab]               = useState("live");
+  const [monitoring, setMonitoring] = useState(false);
+  const [source, setSource]         = useState("0");
+  const [frame, setFrame]           = useState(null);
+  const [uhps, setUhps]             = useState(0);
+  const [tier, setTier]             = useState("SAFE");
+  const [fps, setFps]               = useState(0);
+  const [detections, setDetections] = useState([]);
+  const [incidents, setIncidents]   = useState([]);
+  const [analytics, setAnalytics]   = useState(null);
+  const [weights, setWeights]       = useState({
+    fire:3.0, smoke:2.5, zone_intrusion:2.0, person_fall:3.0,
+    no_helmet:2.0, no_vest:1.5, no_gloves:1.0, no_goggles:1.0
+  });
+  const wsRef = useRef(null);
 
-  // WebSocket: live frame stream
-  useWebSocket(WS_STREAM, useCallback((data) => {
-    setFrameSrc(`data:image/jpeg;base64,${data.frame}`);
-    setUhps(data.uhps);
-    setTier(data.tier);
-    setFps(data.fps);
-    setHazards(data.hazards || []);
-  }, []));
-
-  // WebSocket: alert events
-  useWebSocket(WS_ALERTS, useCallback((incident) => {
-    setIncidents((prev) => [incident, ...prev].slice(0, 100));
-  }, []));
-
-  // Poll analytics
-  const analyticsData = useAPI("/analytics", 5000);
-  useEffect(() => { if (analyticsData) setAnalytics(analyticsData); }, [analyticsData]);
-
-  // Poll severity config
-  const configData = useAPI("/config/severity", 30000);
+  // Fetch incidents & analytics whenever tab changes
   useEffect(() => {
-    if (configData?.weights) setWeights(configData.weights);
-  }, [configData]);
+    if (tab === "incidents") fetchIncidents();
+    if (tab === "analytics") fetchAnalytics();
+    if (tab === "config")    fetchWeights();
+  }, [tab]);
 
-  const startInference = () =>
-    fetch(`${API}/start`, {
-      method:  "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ source, model_path: modelPath, conf: 0.4, iou: 0.45 }),
-    }).then(() => setIsRunning(true));
+  async function fetchIncidents() {
+    try {
+      const r = await fetch(`${API}/incidents`);
+      const d = await r.json();
+      setIncidents(d.reverse());
+    } catch(e) { console.error("incidents error", e); }
+  }
 
-  const stopInference = () =>
-    fetch(`${API}/stop`, { method: "POST" })
-      .then(() => setIsRunning(false));
+  async function fetchAnalytics() {
+    try {
+      const r = await fetch(`${API}/analytics`);
+      const d = await r.json();
+      setAnalytics(d);
+    } catch(e) { console.error("analytics error", e); }
+  }
 
-  const tierStyle = TIER_STYLES[tier] || TIER_STYLES.SAFE;
+  async function fetchWeights() {
+    try {
+      const r = await fetch(`${API}/config/severity`);
+      const d = await r.json();
+      setWeights(d);
+    } catch(e) { console.error("weights error", e); }
+  }
+
+  async function saveWeights() {
+    try {
+      await fetch(`${API}/config/severity`, {
+        method: "POST",
+        headers: {"Content-Type":"application/json"},
+        body: JSON.stringify(weights),
+      });
+      alert("Weights saved!");
+    } catch(e) { alert("Failed to save"); }
+  }
+
+  function startMonitoring() {
+    if (wsRef.current) wsRef.current.close();
+    const ws = new WebSocket(WS);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ source }));
+      setMonitoring(true);
+    };
+
+    ws.onmessage = (e) => {
+      const data = JSON.parse(e.data);
+      if (data.error) { alert(data.error); stopMonitoring(); return; }
+      if (data.frame)      setFrame(`data:image/jpeg;base64,${data.frame}`);
+      if (data.uhps !== undefined) setUhps(data.uhps);
+      if (data.tier)       setTier(data.tier);
+      if (data.fps)        setFps(data.fps);
+      if (data.detections) setDetections(data.detections);
+      if (data.incident)   setIncidents(prev => [data.incident, ...prev.slice(0,99)]);
+    };
+
+    ws.onerror = (e) => { console.error("WS error", e); };
+    ws.onclose = () => { setMonitoring(false); };
+  }
+
+  function stopMonitoring() {
+    if (wsRef.current) wsRef.current.close();
+    setMonitoring(false);
+    setFrame(null);
+    setUhps(0); setTier("SAFE"); setFps(0); setDetections([]);
+  }
+
+  // ── Styles ──────────────────────────────────────────────────────────────────
+  const s = {
+    app:    { fontFamily:"Inter,sans-serif", background:"#f8fafc", minHeight:"100vh" },
+    nav:    { display:"flex", alignItems:"center", padding:"12px 24px",
+              background:"#fff", borderBottom:"1px solid #e2e8f0", gap:16 },
+    title:  { fontWeight:700, fontSize:20, color:"#1e293b", marginRight:"auto" },
+    sub:    { color:"#94a3b8", fontSize:13 },
+    tab:    (active) => ({
+              padding:"6px 16px", borderRadius:6, border:"1px solid #e2e8f0",
+              background: active?"#3b82f6":"#fff",
+              color: active?"#fff":"#64748b",
+              cursor:"pointer", fontSize:14, fontWeight: active?600:400,
+            }),
+    body:   { display:"flex", gap:20, padding:20, maxWidth:1400, margin:"0 auto" },
+    feed:   { flex:1, background:"#0f172a", borderRadius:12, overflow:"hidden",
+              minHeight:480, display:"flex", alignItems:"center", justifyContent:"center",
+              position:"relative" },
+    img:    { width:"100%", height:"100%", objectFit:"contain" },
+    noFeed: { color:"#475569", fontSize:15 },
+    panel:  { width:300, display:"flex", flexDirection:"column", gap:16 },
+    card:   { background:"#fff", borderRadius:10, padding:16,
+              boxShadow:"0 1px 3px rgba(0,0,0,0.08)" },
+    uhpsNum:{ fontSize:48, fontWeight:800, lineHeight:1 },
+    badge:  (t) => ({
+              padding:"4px 10px", borderRadius:20, fontSize:13, fontWeight:700,
+              background: TIER_COLOR[t]||"#22c55e", color:"#fff",
+            }),
+    bar:    (pct, t) => ({
+              height:8, borderRadius:4, background:"#e2e8f0",
+              overflow:"hidden", marginTop:8,
+            }),
+    barFill:(pct,t)=>({
+              height:"100%", width:`${Math.min(pct*10,100)}%`,
+              background: TIER_COLOR[t]||"#22c55e",
+              transition:"width 0.3s",
+            }),
+    row2:   { display:"grid", gridTemplateColumns:"1fr 1fr", gap:12 },
+    stat:   { background:"#fff", borderRadius:10, padding:14, textAlign:"center",
+              boxShadow:"0 1px 3px rgba(0,0,0,0.08)" },
+    statN:  { fontSize:28, fontWeight:700, color:"#1e293b" },
+    statL:  { fontSize:11, color:"#94a3b8", textTransform:"uppercase", letterSpacing:1 },
+    input:  { width:"100%", padding:"8px 12px", borderRadius:6,
+              border:"1px solid #e2e8f0", fontSize:14, boxSizing:"border-box" },
+    btn:    (color) => ({
+              width:"100%", padding:"10px", borderRadius:8, border:"none",
+              background:color, color:"#fff", fontWeight:600, cursor:"pointer", fontSize:15,
+            }),
+    table:  { width:"100%", borderCollapse:"collapse", fontSize:13 },
+    th:     { textAlign:"left", padding:"8px 12px", borderBottom:"2px solid #e2e8f0",
+              color:"#94a3b8", fontSize:11, textTransform:"uppercase", letterSpacing:1 },
+    td:     { padding:"10px 12px", borderBottom:"1px solid #f1f5f9", color:"#334155" },
+    full:   { padding:24 },
+    h2:     { fontSize:18, fontWeight:700, color:"#1e293b", marginBottom:16 },
+    grid2:  { display:"grid", gridTemplateColumns:"1fr 1fr", gap:20 },
+    cbar:   (pct,color)=>({
+              height:28, width:`${pct}%`, background:color,
+              borderRadius:4, display:"flex", alignItems:"center",
+              paddingLeft:8, color:"#fff", fontSize:12, fontWeight:600,
+              minWidth:30, transition:"width 0.5s",
+            }),
+    range:  { width:"100%", accentColor:"#3b82f6" },
+  };
+
+  // ── Render tabs ──────────────────────────────────────────────────────────────
+  function renderLive() {
+    return (
+      <div style={s.body}>
+        {/* Video feed */}
+        <div style={s.feed}>
+          {frame
+            ? <img src={frame} style={s.img} alt="live feed" />
+            : <span style={s.noFeed}>No feed — click Start to begin</span>
+          }
+        </div>
+
+        {/* Right panel */}
+        <div style={s.panel}>
+          <div style={s.card}>
+            <div style={{fontSize:12,color:"#94a3b8",marginBottom:6}}>Camera source</div>
+            <input style={s.input} value={source}
+              onChange={e=>setSource(e.target.value)} placeholder="0 = webcam" />
+            <div style={{marginTop:10}}>
+              {!monitoring
+                ? <button style={s.btn("#3b82f6")} onClick={startMonitoring}>Start monitoring</button>
+                : <button style={s.btn("#ef4444")} onClick={stopMonitoring}>Stop monitoring</button>
+              }
+            </div>
+          </div>
+
+          <div style={{...s.card, borderLeft:`4px solid ${TIER_COLOR[tier]||"#22c55e"}`}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+              <span style={{fontSize:13,fontWeight:600,color:"#64748b"}}>Unified Hazard Priority Score</span>
+              <span style={s.badge(tier)}>{tier}</span>
+            </div>
+            <div style={{...s.uhpsNum, color: TIER_COLOR[tier]||"#22c55e"}}>{uhps.toFixed(1)}</div>
+            <div style={{fontSize:12,color:"#94a3b8"}}>/ 10</div>
+            <div style={s.bar(uhps,tier)}>
+              <div style={s.barFill(uhps,tier)} />
+            </div>
+          </div>
+
+          <div style={s.row2}>
+            <div style={s.stat}>
+              <div style={s.statN}>{fps.toFixed(1)}</div>
+              <div style={s.statL}>FPS</div>
+            </div>
+            <div style={s.stat}>
+              <div style={s.statN}>{incidents.length}</div>
+              <div style={s.statL}>Incidents Today</div>
+            </div>
+          </div>
+
+          {detections.length > 0 && (
+            <div style={s.card}>
+              <div style={{fontSize:12,color:"#94a3b8",marginBottom:8}}>Active detections</div>
+              {detections.map((d,i)=>(
+                <div key={i} style={{display:"flex",justifyContent:"space-between",
+                  padding:"4px 0",borderBottom:"1px solid #f1f5f9",fontSize:13}}>
+                  <span style={{color:"#1e293b"}}>{d.class}</span>
+                  <span style={{color:"#3b82f6",fontWeight:600}}>{(d.conf*100).toFixed(0)}%</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  function renderIncidents() {
+    return (
+      <div style={s.full}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
+          <h2 style={{...s.h2,marginBottom:0}}>Incident log ({incidents.length} events)</h2>
+          <button style={{...s.btn("#3b82f6"),width:"auto",padding:"8px 16px"}}
+            onClick={fetchIncidents}>Refresh</button>
+        </div>
+        <div style={{background:"#fff",borderRadius:10,boxShadow:"0 1px 3px rgba(0,0,0,0.08)"}}>
+          <table style={s.table}>
+            <thead>
+              <tr>
+                <th style={s.th}>Time</th>
+                <th style={s.th}>Tier</th>
+                <th style={s.th}>UHPS</th>
+                <th style={s.th}>Hazards</th>
+              </tr>
+            </thead>
+            <tbody>
+              {incidents.length === 0
+                ? <tr><td colSpan={4} style={{...s.td,textAlign:"center",color:"#94a3b8",padding:32}}>
+                    No incidents logged yet. Run monitoring to generate data.
+                  </td></tr>
+                : incidents.map((inc,i)=>(
+                  <tr key={i}>
+                    <td style={s.td}>{new Date(inc.timestamp).toLocaleString()}</td>
+                    <td style={s.td}><span style={s.badge(inc.tier)}>{inc.tier}</span></td>
+                    <td style={s.td}><b>{inc.uhps}</b></td>
+                    <td style={s.td}>{inc.hazards?.join(", ")||"—"}</td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  function renderAnalytics() {
+    if (!analytics) return (
+      <div style={{...s.full,textAlign:"center",paddingTop:60}}>
+        <div style={{color:"#94a3b8"}}>Loading analytics...</div>
+        <button style={{...s.btn("#3b82f6"),width:"auto",marginTop:16,padding:"8px 20px"}}
+          onClick={fetchAnalytics}>Load</button>
+      </div>
+    );
+    const hc = analytics.hazard_counts || {};
+    const tc = analytics.tiers || {};
+    const maxH = Math.max(...Object.values(hc), 1);
+    const maxT = Math.max(...Object.values(tc), 1);
+    const hColors = {fire:"#ef4444",smoke:"#94a3b8",no_helmet:"#eab308",
+      no_vest:"#a855f7",no_gloves:"#f97316",no_goggles:"#22c55e",
+      zone_intrusion:"#3b82f6",person_fall:"#ec4899"};
+    return (
+      <div style={s.full}>
+        <h2 style={s.h2}>Analytics — {analytics.total} total incidents</h2>
+        <div style={s.grid2}>
+          <div style={s.card}>
+            <div style={{fontWeight:600,marginBottom:16,color:"#1e293b"}}>Hazard frequency</div>
+            {Object.entries(hc).map(([cls,count])=>(
+              <div key={cls} style={{marginBottom:10}}>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}>
+                  <span style={{color:"#334155"}}>{cls}</span>
+                  <span style={{fontWeight:600}}>{count}</span>
+                </div>
+                <div style={{background:"#f1f5f9",borderRadius:4,overflow:"hidden",height:24}}>
+                  <div style={s.cbar(count/maxH*100, hColors[cls]||"#3b82f6")}>{count>0?count:""}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={s.card}>
+            <div style={{fontWeight:600,marginBottom:16,color:"#1e293b"}}>Alert tier distribution</div>
+            {Object.entries(tc).map(([t,count])=>(
+              <div key={t} style={{marginBottom:10}}>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}>
+                  <span style={{color:"#334155"}}>{t}</span>
+                  <span style={{fontWeight:600}}>{count}</span>
+                </div>
+                <div style={{background:"#f1f5f9",borderRadius:4,overflow:"hidden",height:24}}>
+                  <div style={s.cbar(count/maxT*100, TIER_COLOR[t]||"#94a3b8")}>{count>0?count:""}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderConfig() {
+    return (
+      <div style={s.full}>
+        <h2 style={s.h2}>Severity weight configuration</h2>
+        <div style={s.card}>
+          <p style={{color:"#64748b",fontSize:14,marginBottom:20}}>
+            Adjusting severity weights changes the UHPS formula in real time.
+            Higher weight = higher priority for that hazard class.
+          </p>
+          {Object.entries(weights).map(([cls,val])=>(
+            <div key={cls} style={{marginBottom:20}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                <span style={{fontWeight:600,fontSize:14,color:"#1e293b"}}>{cls}</span>
+                <span style={{color:"#3b82f6",fontWeight:700,fontSize:16}}>{Number(val).toFixed(1)}</span>
+              </div>
+              <input type="range" min="0" max="5" step="0.1"
+                style={s.range}
+                value={val}
+                onChange={e=>setWeights(w=>({...w,[cls]:parseFloat(e.target.value)}))}
+              />
+            </div>
+          ))}
+          <button style={s.btn("#3b82f6")} onClick={saveWeights}>Save weights</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div style={{ minHeight: "100vh", background: "#f8fafc",
-      fontFamily: "system-ui, sans-serif" }}>
-
-      {/* ── Header ── */}
-      <div style={{ background: "#fff", borderBottom: "0.5px solid #e5e7eb",
-        padding: "12px 24px", display: "flex",
-        alignItems: "center", gap: 16 }}>
-        <div style={{ fontWeight: 500, fontSize: 16 }}>SafeWatch</div>
-        <div style={{ fontSize: 12, color: "#9ca3af" }}>
-          Multi-Hazard Safety Monitor
-        </div>
-        <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
-          {["live", "incidents", "analytics", "config"].map((tab) => (
-            <button key={tab}
-              onClick={() => setActiveTab(tab)}
-              style={{ padding: "5px 14px", fontSize: 12, borderRadius: 6,
-                border: "0.5px solid",
-                borderColor: activeTab === tab ? "#2563eb" : "#e5e7eb",
-                background: activeTab === tab ? "#eff6ff" : "#fff",
-                color: activeTab === tab ? "#2563eb" : "#6b7280",
-                cursor: "pointer", textTransform: "capitalize" }}>
-              {tab}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ maxWidth: 1200, margin: "0 auto", padding: 20 }}>
-
-        {/* ── Live Tab ── */}
-        {activeTab === "live" && (
-          <div style={{ display: "grid",
-            gridTemplateColumns: "1fr 340px", gap: 16 }}>
-
-            {/* Camera feed */}
-            <div style={{ background: "#111827", borderRadius: 12,
-              overflow: "hidden", minHeight: 400, display: "flex",
-              alignItems: "center", justifyContent: "center" }}>
-              {frameSrc ? (
-                <img src={frameSrc} alt="live feed"
-                  style={{ width: "100%", display: "block" }} />
-              ) : (
-                <div style={{ color: "#6b7280", fontSize: 13 }}>
-                  No feed — click Start to begin
-                </div>
-              )}
-            </div>
-
-            {/* Right panel */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-
-              {/* Control */}
-              <div style={{ background: "#fff", borderRadius: 12,
-                border: "0.5px solid #e5e7eb", padding: 16 }}>
-                <div style={{ fontSize: 13, fontWeight: 500,
-                  marginBottom: 10, color: "#374151" }}>Camera source</div>
-                <input value={source}
-                  onChange={(e) => setSource(e.target.value)}
-                  placeholder="0 = webcam, or RTSP/video path"
-                  style={{ width: "100%", marginBottom: 8, padding: "6px 10px",
-                    fontSize: 12, borderRadius: 6, border: "0.5px solid #e5e7eb" }}
-                />
-                <button
-                  onClick={isRunning ? stopInference : startInference}
-                  style={{ width: "100%", padding: "8px 0", fontSize: 13,
-                    fontWeight: 500, borderRadius: 6, border: "none",
-                    cursor: "pointer",
-                    background: isRunning ? "#dc2626" : "#2563eb",
-                    color: "#fff" }}>
-                  {isRunning ? "Stop" : "Start monitoring"}
-                </button>
-              </div>
-
-              {/* UHPS Gauge */}
-              <UHPSGauge score={uhps} tier={tier} />
-
-              {/* Metrics row */}
-              <div style={{ display: "grid",
-                gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-                <MetricCard label="FPS" value={fps.toFixed(1)} />
-                <MetricCard label="Incidents today"
-                  value={incidents.length} />
-              </div>
-
-              {/* Active hazards */}
-              {hazards.length > 0 && (
-                <div style={{ background: "#fff", border: "0.5px solid #e5e7eb",
-                  borderRadius: 12, padding: 14 }}>
-                  <div style={{ fontSize: 12, color: "#9ca3af",
-                    marginBottom: 8, textTransform: "uppercase",
-                    letterSpacing: "0.06em" }}>Active hazards</div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {hazards.map(([name, score]) => (
-                      <HazardBadge key={name} name={name}
-                        contribution={score} />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ── Incidents Tab ── */}
-        {activeTab === "incidents" && (
-          <div style={{ background: "#fff", borderRadius: 12,
-            border: "0.5px solid #e5e7eb", overflow: "hidden" }}>
-            <div style={{ padding: "14px 20px",
-              borderBottom: "0.5px solid #f3f4f6" }}>
-              <span style={{ fontSize: 14, fontWeight: 500,
-                color: "#374151" }}>Incident log</span>
-              <span style={{ marginLeft: 8, fontSize: 12,
-                color: "#9ca3af" }}>({incidents.length} events)</span>
-            </div>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ background: "#f9fafb" }}>
-                  {["Time", "Tier", "UHPS", "Hazards"].map((h) => (
-                    <th key={h} style={{ padding: "10px 12px", fontSize: 11,
-                      fontWeight: 500, color: "#9ca3af",
-                      textAlign: "left", textTransform: "uppercase",
-                      letterSpacing: "0.05em" }}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {incidents.slice(0, 50).map((inc, i) => (
-                  <IncidentRow key={i} incident={inc} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* ── Analytics Tab ── */}
-        {activeTab === "analytics" && analytics && (
-          <div style={{ display: "grid",
-            gridTemplateColumns: "1fr 1fr", gap: 16 }}>
-            <div style={{ background: "#fff", borderRadius: 12,
-              border: "0.5px solid #e5e7eb", padding: 20 }}>
-              <div style={{ fontSize: 13, fontWeight: 500,
-                color: "#374151", marginBottom: 14 }}>
-                Hazard frequency
-              </div>
-              {Object.entries(analytics.hazard_frequency)
-                .sort(([,a],[,b]) => b - a)
-                .map(([cls, count]) => {
-                  const max = Math.max(
-                    ...Object.values(analytics.hazard_frequency), 1
-                  );
-                  return (
-                    <div key={cls} style={{ marginBottom: 10 }}>
-                      <div style={{ display: "flex",
-                        justifyContent: "space-between",
-                        marginBottom: 3 }}>
-                        <span style={{ fontSize: 12,
-                          color: "#374151" }}>
-                          {CLASS_LABELS[cls] || cls}
-                        </span>
-                        <span style={{ fontSize: 12,
-                          color: "#9ca3af" }}>{count}</span>
-                      </div>
-                      <div style={{ background: "#f3f4f6",
-                        borderRadius: 4, height: 6 }}>
-                        <div style={{
-                          width: `${(count / max) * 100}%`,
-                          height: "100%", background: "#2563eb",
-                          borderRadius: 4 }} />
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-
-            <div style={{ background: "#fff", borderRadius: 12,
-              border: "0.5px solid #e5e7eb", padding: 20 }}>
-              <div style={{ fontSize: 13, fontWeight: 500,
-                color: "#374151", marginBottom: 14 }}>
-                Alert tier distribution
-              </div>
-              {Object.entries(analytics.tier_counts).map(([tier, count]) => {
-                const s = TIER_STYLES[tier] || TIER_STYLES.LOW;
-                const total = Object.values(analytics.tier_counts)
-                  .reduce((a, b) => a + b, 0) || 1;
-                return (
-                  <div key={tier}
-                    style={{ display: "flex", alignItems: "center",
-                      gap: 10, marginBottom: 10 }}>
-                    <span style={{ fontSize: 11, fontWeight: 500,
-                      padding: "2px 8px", borderRadius: 20,
-                      background: s.badge, color: "#fff",
-                      minWidth: 70, textAlign: "center" }}>
-                      {tier}
-                    </span>
-                    <div style={{ flex: 1, background: "#f3f4f6",
-                      borderRadius: 4, height: 8 }}>
-                      <div style={{
-                        width: `${(count / total) * 100}%`,
-                        height: "100%", background: s.border,
-                        borderRadius: 4 }} />
-                    </div>
-                    <span style={{ fontSize: 12, color: "#9ca3af",
-                      minWidth: 24 }}>{count}</span>
-                  </div>
-                );
-              })}
-              <div style={{ marginTop: 16, paddingTop: 12,
-                borderTop: "0.5px solid #f3f4f6",
-                fontSize: 12, color: "#9ca3af" }}>
-                Total incidents: {analytics.total_incidents}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ── Config Tab ── */}
-        {activeTab === "config" && (
-          <div style={{ maxWidth: 600 }}>
-            <SeverityConfig weights={weights}
-              onUpdate={(w) => setWeights(w)} />
-            <div style={{ marginTop: 16, background: "#f0fdf4",
-              border: "0.5px solid #86efac", borderRadius: 10,
-              padding: 14, fontSize: 12, color: "#166534" }}>
-              Adjusting severity weights changes the UHPS formula in real time.
-              Higher weight = higher priority for that hazard class.
-              Changes are logged for your IEEE paper ablation study.
-            </div>
-          </div>
-        )}
-
-      </div>
+    <div style={s.app}>
+      <nav style={s.nav}>
+        <span style={s.title}>SafeWatch</span>
+        <span style={s.sub}>Multi-Hazard Safety Monitor</span>
+        {["live","incidents","analytics","config"].map(t=>(
+          <button key={t} style={s.tab(tab===t)} onClick={()=>setTab(t)}>
+            {t.charAt(0).toUpperCase()+t.slice(1)}
+          </button>
+        ))}
+      </nav>
+      {tab==="live"       && renderLive()}
+      {tab==="incidents"  && renderIncidents()}
+      {tab==="analytics"  && renderAnalytics()}
+      {tab==="config"     && renderConfig()}
     </div>
   );
 }
